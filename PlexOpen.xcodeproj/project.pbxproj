@@ -1,0 +1,352 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		17F326C389ED7EED10FDA852 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 420232D43879E2727B54B6DD /* Assets.xcassets */; };
+		2FC0B6CD1D4187117552D05B /* DetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E602206E529834E47CF8B1 /* DetailViews.swift */; };
+		3401E22F269D6F8BEDD03C42 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FDA8F2A85186D0420F12567 /* Client.swift */; };
+		7B0F3C41B46C2F23B576D705 /* PlexOpenApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6383FEE4A84CDE87532724A3 /* PlexOpenApp.swift */; };
+		85E83D1F96367CA6587D0BE6 /* Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40003B1B9FD10B0E02775BC5 /* Downloads.swift */; };
+		9C0DF95F15BBB02F19293E53 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF54AE6676E74E0A8565DD6 /* Models.swift */; };
+		BB5574AD92B1717C8683CB77 /* CaptionPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC45A333C21E205E4DD143FA /* CaptionPicker.swift */; };
+		DE067EA14A204D0A2F9B1DEB /* LibraryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 913A61F0447C8EA08C9D662F /* LibraryViews.swift */; };
+		DE41408D3074D2E820CC39A7 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8758A01C69D97FB3173E6A3D /* PlayerScreen.swift */; };
+		E7F864DBE798C2D3A07D4E55 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B4D51F9A2283E2785A0354 /* Store.swift */; };
+		ED910B3DD5BDB34EE70A954B /* Cues.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E0A8632B0BAB923617DDCD4 /* Cues.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		08E602206E529834E47CF8B1 /* DetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailViews.swift; sourceTree = "<group>"; };
+		2E0A8632B0BAB923617DDCD4 /* Cues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cues.swift; sourceTree = "<group>"; };
+		3FDA8F2A85186D0420F12567 /* Client.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
+		40003B1B9FD10B0E02775BC5 /* Downloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Downloads.swift; sourceTree = "<group>"; };
+		420232D43879E2727B54B6DD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6383FEE4A84CDE87532724A3 /* PlexOpenApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexOpenApp.swift; sourceTree = "<group>"; };
+		69B4D51F9A2283E2785A0354 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		8758A01C69D97FB3173E6A3D /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
+		913A61F0447C8EA08C9D662F /* LibraryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryViews.swift; sourceTree = "<group>"; };
+		A4A3E5F1CC4A8DD1D5C9AEF1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		AC45A333C21E205E4DD143FA /* CaptionPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionPicker.swift; sourceTree = "<group>"; };
+		AF3E92E107669F11E455DAB7 /* PlexOpen.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PlexOpen.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FCF54AE6676E74E0A8565DD6 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		6AFE25B6F963BF963B3C83B7 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				3FDA8F2A85186D0420F12567 /* Client.swift */,
+				2E0A8632B0BAB923617DDCD4 /* Cues.swift */,
+				FCF54AE6676E74E0A8565DD6 /* Models.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		7EEC7543FD9F2F3BDE2F9F61 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AF3E92E107669F11E455DAB7 /* PlexOpen.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B6C3EC0AFC57C36D4DCFBF68 = {
+			isa = PBXGroup;
+			children = (
+				E5817EDCF5AB5253807111D6 /* App */,
+				6AFE25B6F963BF963B3C83B7 /* Core */,
+				7EEC7543FD9F2F3BDE2F9F61 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E5817EDCF5AB5253807111D6 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				420232D43879E2727B54B6DD /* Assets.xcassets */,
+				AC45A333C21E205E4DD143FA /* CaptionPicker.swift */,
+				08E602206E529834E47CF8B1 /* DetailViews.swift */,
+				40003B1B9FD10B0E02775BC5 /* Downloads.swift */,
+				A4A3E5F1CC4A8DD1D5C9AEF1 /* Info.plist */,
+				913A61F0447C8EA08C9D662F /* LibraryViews.swift */,
+				8758A01C69D97FB3173E6A3D /* PlayerScreen.swift */,
+				6383FEE4A84CDE87532724A3 /* PlexOpenApp.swift */,
+				69B4D51F9A2283E2785A0354 /* Store.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		696E5B894383A2D1BEC70C80 /* PlexOpen */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 53C91F5B84C7769E1362E49B /* Build configuration list for PBXNativeTarget "PlexOpen" */;
+			buildPhases = (
+				44293F9A5B2575FD91642370 /* Sources */,
+				06011DFC619242738F6D94B8 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PlexOpen;
+			packageProductDependencies = (
+			);
+			productName = PlexOpen;
+			productReference = AF3E92E107669F11E455DAB7 /* PlexOpen.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		28A2B157DA3665D736838057 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					696E5B894383A2D1BEC70C80 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 790D22F6D660638F7C94BA8E /* Build configuration list for PBXProject "PlexOpen" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = B6C3EC0AFC57C36D4DCFBF68;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7EEC7543FD9F2F3BDE2F9F61 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				696E5B894383A2D1BEC70C80 /* PlexOpen */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		06011DFC619242738F6D94B8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				17F326C389ED7EED10FDA852 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		44293F9A5B2575FD91642370 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BB5574AD92B1717C8683CB77 /* CaptionPicker.swift in Sources */,
+				3401E22F269D6F8BEDD03C42 /* Client.swift in Sources */,
+				ED910B3DD5BDB34EE70A954B /* Cues.swift in Sources */,
+				2FC0B6CD1D4187117552D05B /* DetailViews.swift in Sources */,
+				85E83D1F96367CA6587D0BE6 /* Downloads.swift in Sources */,
+				DE067EA14A204D0A2F9B1DEB /* LibraryViews.swift in Sources */,
+				9C0DF95F15BBB02F19293E53 /* Models.swift in Sources */,
+				DE41408D3074D2E820CC39A7 /* PlayerScreen.swift in Sources */,
+				7B0F3C41B46C2F23B576D705 /* PlexOpenApp.swift in Sources */,
+				E7F864DBE798C2D3A07D4E55 /* Store.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		13C96B2D255C30D8A0AAF9E8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		340CEC2022BF65916F12F4CF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.spirosrap.plexopenios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		415FA9633F73E48D3ED0CFAB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A60105BEB516C163BFAB1A32 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.spirosrap.plexopenios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		53C91F5B84C7769E1362E49B /* Build configuration list for PBXNativeTarget "PlexOpen" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60105BEB516C163BFAB1A32 /* Debug */,
+				340CEC2022BF65916F12F4CF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		790D22F6D660638F7C94BA8E /* Build configuration list for PBXProject "PlexOpen" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				415FA9633F73E48D3ED0CFAB /* Debug */,
+				13C96B2D255C30D8A0AAF9E8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 28A2B157DA3665D736838057 /* Project object */;
+}

@@ -1,0 +1,204 @@
+import Foundation
+
+enum Shelf: String, CaseIterable, Identifiable, Codable {
+    case all, recent, unwatched, resume = "continue", collections, mylist, queue
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .all: "All"
+        case .recent: "Recent"
+        case .unwatched: "Unwatched"
+        case .resume: "Continue"
+        case .collections: "Collections"
+        case .mylist: "My List"
+        case .queue: "Queue"
+        }
+    }
+    var allowsGenre: Bool { ![.collections, .mylist, .queue].contains(self) }
+    var allowsSort: Bool { allowsGenre && self != .resume }
+}
+
+enum Ordering: String, CaseIterable, Identifiable, Codable {
+    case added = "addedAt:desc", title = "titleSort", year = "year:desc", watched = "lastViewedAt:desc"
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .added: "Recently added"
+        case .title: "Title"
+        case .year: "Year"
+        case .watched: "Recently watched"
+        }
+    }
+}
+
+struct Library: Decodable, Identifiable, Hashable {
+    let key: String
+    let title: String
+    let type: String?
+    var id: String { key }
+    var symbol: String { type == "show" ? "tv" : "film" }
+
+    func label(in sections: [Library]) -> String {
+        guard sections.filter({ $0.type == type }).count == 1 else { return title }
+        if type == "movie" { return "Movies" }
+        if type == "show" { return "TV Shows" }
+        return title
+    }
+}
+
+struct Selection: Hashable, Codable {
+    var library: String = ""
+    var shelf: Shelf = .all
+    var genre = ""
+    var sort: Ordering = .added
+
+    var activeGenre: String { shelf.allowsGenre ? genre : "" }
+    var showResume: Bool { shelf == .all && activeGenre.isEmpty }
+    func query(start: Int = 0) -> [String: String] {
+        ["view": shelf.rawValue, "start": String(start), "limit": shelf == .queue ? "100" : "30",
+         "genre": activeGenre, "sort": shelf.allowsSort ? sort.rawValue : ""]
+    }
+}
+
+struct Bootstrap: Decodable {
+    struct Server: Decodable { let friendlyName: String? }
+    let authenticated: Bool
+    let server: Server?
+    let version: String?
+    let libraries: [Library]?
+    let selectedLibraryKey: String?
+    let ratingKeys, queueRatingKeys: [String]?
+    let browse: Browse?
+}
+
+struct Browse: Decodable {
+    let library: String
+    let genres: [Library]
+    let page: Page
+}
+
+struct Page: Decodable {
+    let items: [Media]
+    let totalSize: Int?
+    let ratingKeys, queueRatingKeys: [String]?
+}
+
+struct ResultItem: Decodable { let item: Media? }
+struct Neighbors: Decodable { let previous, next: Media? }
+struct Membership: Decodable { let ratingKeys, queueRatingKeys: [String]? }
+struct Preparation: Decodable { let savedPlayback: SavedStream }
+struct Auth: Decodable { let authenticated: Bool }
+struct Outcome: Decodable { let ok: Bool }
+
+struct SavedStream: Codable {
+    let ready: Bool?
+    let state, streamUrl, message: String?
+    let bytes: Int64?
+}
+
+struct Caption: Identifiable, Codable, Hashable {
+    let subtitleUrl: String?
+    let label, language, srclang, source: String?
+    let selected, supported, forced: Bool?
+    let `default`: Bool?
+    var id: String { subtitleUrl ?? name }
+    var name: String { label ?? language ?? "Subtitle" }
+}
+
+struct SubtitleSearch: Decodable {
+    let results: [Match]
+    let message: String?
+
+    struct Match: Identifiable, Decodable {
+        let fileId: Int?
+        let fileName, release, languageName: String?
+        let downloads: Int?
+        var id: Int { fileId ?? -1 }
+    }
+}
+
+struct NewCaption: Decodable { let subtitle: Caption }
+struct Intro: Codable {
+    let startTimeOffset, endTimeOffset: Int64
+}
+
+struct Media: Identifiable, Codable, Hashable {
+    struct Info: Codable {
+        let file, videoResolution, container, videoCodec, audioCodec: String?
+    }
+    struct Playback: Codable {
+        let compatibilityTranscodeRequired: Bool?
+    }
+    let ratingKey: String
+    let type: String
+    let title: String
+    let summary, contentRating, grandparentTitle, durationText: String?
+    let posterUrl, artUrl, streamUrl, partKey: String?
+    let year, leafCount, childCount, index, parentIndex: Int?
+    var viewCount: Int?
+    let duration: Int64?
+    var viewOffset: Int64?
+    var savedPlayback: SavedStream?
+    let media: Info?
+    let playback: Playback?
+    var subtitles: [Caption]?
+    let introMarker: Intro?
+
+    var id: String { ratingKey }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    var playable: Bool { type == "movie" || type == "episode" }
+    var episode: Bool { type == "episode" }
+    var watched: Bool { (viewCount ?? 0) > 0 }
+    var code: String {
+        guard episode, let index else { return "" }
+        return String(format: "S%02dE%02d", parentIndex ?? 0, index)
+    }
+    var displayTitle: String {
+        [code, title].filter { !$0.isEmpty }.joined(separator: "  ")
+    }
+    var posterCaption: String {
+        if type == "collection" { return "\(childCount ?? leafCount ?? 0) titles" }
+        if type == "season" { return leafCount.map { "\($0) episodes" } ?? "" }
+        let length = type == "show" ? leafCount.map { "\($0) episodes" } : durationText
+        return [year.map(String.init), length].compactMap { $0 }.joined(separator: "  \u{00b7}  ")
+    }
+    var resume: Int64 {
+        guard let offset = viewOffset, offset >= 10_000 else { return 0 }
+        if let duration, duration - offset < 30_000 { return 0 }
+        return offset
+    }
+    var fraction: Double {
+        guard let duration, duration > 0 else { return 0 }
+        return min(1, Double(resume) / Double(duration))
+    }
+    var remaining: String {
+        var time = durationText ?? ""
+        if let duration, resume > 0 {
+            let minutes = (duration - resume + 59_999) / 60_000
+            let hours = minutes / 60
+            time = minutes < 60 ? "\(minutes) min left"
+                : "\(hours)h" + (minutes % 60 > 0 ? " \(minutes % 60)m" : "") + " left"
+        }
+        return [code, time].filter { !$0.isEmpty }.joined(separator: "  \u{00b7}  ")
+    }
+    var tracks: [Caption] {
+        var seen = Set<String>()
+        return (subtitles ?? []).filter {
+            $0.supported != false && $0.subtitleUrl != nil && seen.insert($0.id).inserted
+        }
+    }
+    var defaultTrack: Caption? {
+        tracks.first { $0.selected == true } ?? tracks.first { $0.default == true || $0.forced == true }
+            ?? tracks.first { $0.srclang == Locale.preferredLanguages.first?.prefix(2).description }
+    }
+    var subtitleQuery: String {
+        guard let file = media?.file, !file.isEmpty else { return displayTitle }
+        return URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent
+    }
+    var needsHLS: Bool {
+        if playback?.compatibilityTranscodeRequired == true { return true }
+        return !["mp4", "mov", "m4v"].contains(media?.container?.lowercased() ?? "")
+    }
+}
