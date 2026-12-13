@@ -132,4 +132,112 @@ final class ParityTests: XCTestCase {
         XCTAssertEqual(media.tracks.first?.id, "/a")
         XCTAssertEqual(media.id, "7")
     }
+
+    func testQueueHonorsAutoplayAndNeverContinuesIntoSeries() throws {
+        let first = try movie()
+        let series = try movie(["ratingKey": "8", "type": "show"])
+        let last = try movie(["ratingKey": "9", "type": "episode"])
+        let context = PlaybackContext.start(first, downloads: false, queue: [first, series, last])
+        XCTAssertEqual(context.next?.id, last.id)
+        XCTAssertNil(context.countdown(next: context.next, autoplay: false))
+        XCTAssertEqual(context.countdown(next: context.next, autoplay: true), 5)
+        XCTAssertNil(context.advanced.next)
+        XCTAssertFalse(context.advanced.lookupNext(for: last))
+        XCTAssertFalse(PlaybackContext.start(last, downloads: false, queue: [last]).lookupNext(for: last))
+        XCTAssertTrue(PlaybackContext.start(last, downloads: false, queue: nil).lookupNext(for: last))
+        let local = PlaybackContext.start(first, downloads: true, queue: [first, last])
+        XCTAssertNil(local.next)
+        XCTAssertNil(local.countdown(next: last, autoplay: true))
+        XCTAssertFalse(local.lookupNext(for: last))
+    }
+
+    func testSubtitleSearchUsesActualLanguageAndFlexibleNumbers() throws {
+        let result = try decode(SubtitleSearch.Match.self, [
+            "fileId": "123", "languageName": "Greek", "language": "el", "rating": "8.5",
+            "downloads": "42", "trusted": true, "aiTranslated": true, "hearingImpaired": true
+        ])
+        XCTAssertEqual(result.fileId, 123)
+        XCTAssertEqual(result.downloadLanguage(fallback: "all"), "el")
+        for field in ["Greek", "8.5/10", "42 downloads", "Trusted", "SDH", "AI translated"] {
+            XCTAssertTrue(result.details.contains(field))
+        }
+        let other = try decode(SubtitleSearch.Match.self, ["fileId": 10, "downloads": NSNull()])
+        XCTAssertEqual(other.downloadLanguage(fallback: "all"), "und")
+        XCTAssertEqual(other.downloadLanguage(fallback: "es"), "es")
+    }
+
+    func testStoredVideoReceiptSurvivesTruncationAndServerChanges() throws {
+        var old = try movie(["savedPlayback": ["ready": true, "bytes": 40]])
+        XCTAssertEqual(OfflineCopy.expectedBytes(old, actual: 15), 40)
+        old.offlineVideoBytes = 50
+        let restored = try JSONDecoder().decode(Media.self, from: JSONEncoder().encode(old))
+        let expected = OfflineCopy.expectedBytes(restored, actual: 15)
+        XCTAssertEqual(expected, 50)
+        XCTAssertFalse(OfflineCopy.complete(expected: expected, actual: 15))
+        XCTAssertFalse(OfflineCopy.complete(expected: expected, actual: nil))
+        XCTAssertTrue(OfflineCopy.complete(expected: expected, actual: 50))
+        XCTAssertFalse(OfflineCopy.complete(expected: nil, actual: nil))
+        XCTAssertNil(OfflineCopy.expectedBytes(try movie(), actual: 0))
+    }
+
+    func testOfflineSizeIncludesArtworkSubtitlesAndMetadata() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["poster", "one.vtt", "video.mp4", "item.json"] {
+            try Data(repeating: 1, count: 15).write(to: folder.appendingPathComponent(name))
+        }
+        XCTAssertEqual(OfflineCopy.size(in: folder), 60)
+    }
+
+    func testNetworkDiagnosticsDoNotClaimVPNAuthentication() {
+        XCTAssertTrue(ConnectionStatus.usesTailnet("example.ts.net"))
+        XCTAssertTrue(ConnectionStatus.tailnetAddress([100, 64, 0, 1]))
+        XCTAssertFalse(ConnectionStatus.tailnetAddress([100, 128, 0, 1]))
+        var path = ConnectionStatus(available: false)
+        XCTAssertTrue(path.message(tailnet: true, failure: nil).contains("No network"))
+        path.available = true
+        XCTAssertTrue(path.message(tailnet: true, failure: nil).contains("Tailscale"))
+        XCTAssertTrue(path.message(tailnet: true, failure: ServerError.reply("Busy")).contains("Busy"))
+        path.privateRoute = true
+        XCTAssertTrue(path.message(tailnet: true, failure: URLError(.timedOut)).contains("did not respond"))
+        XCTAssertTrue(path.message(tailnet: true, failure: nil).contains("Reconnect"))
+    }
+
+    func testResumeTimeAndPercent() throws {
+        let media = try movie(["viewOffset": 3_661_000, "duration": 7_322_000])
+        XCTAssertEqual(media.playLabel, "Resume 1:01:01")
+        XCTAssertEqual(media.watchedLabel, "50% watched")
+        XCTAssertEqual(try movie(["viewOffset": 62_000]).playLabel, "Resume 1:02")
+        XCTAssertNil(try movie().watchedLabel)
+    }
+
+    func testConcurrentTapSharesBatchButFreshReadsBypassIt() async throws {
+        let flights = MetadataFlights()
+        let first = try movie()
+        let other = try movie(["ratingKey": "8"])
+        let signal = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let batch = Task {
+            try await flights.fetch(["7", "8", "7"], batch: true) { keys in
+                XCTAssertEqual(keys, ["7", "8"])
+                signal.continuation.yield()
+                for await _ in release.stream { break }
+                return [other, first]
+            }
+        }
+        for await _ in signal.stream { break }
+        let refreshed = try await flights.fetch(["8"], refresh: true) { _ in [other] }
+        XCTAssertEqual(refreshed, [other])
+        let joined = try await flights.fetch(["7", "9"]) { keys in
+            XCTAssertEqual(keys, ["9"])
+            release.continuation.yield()
+            return []
+        }
+        XCTAssertEqual(joined, [first])
+        let results = try await batch.value
+        XCTAssertEqual(results, [first, other])
+        let retried = try await flights.fetch(["7"]) { _ in [] }
+        XCTAssertTrue(retried.isEmpty)
+    }
 }

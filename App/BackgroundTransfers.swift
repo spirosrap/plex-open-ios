@@ -126,6 +126,11 @@ final class TransferDelegate: NSObject, URLSessionDownloadDelegate, @unchecked S
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        PreparationTime.registerRetry()
+        if !UserDefaults.standard.bool(forKey: "signedOut"),
+           let server = UserDefaults.standard.string(forKey: "server"), let endpoint = try? Endpoint(server) {
+            Downloads.shared.select(endpoint)
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let cancel = UNNotificationAction(identifier: "CancelTransfer", title: "Cancel download", options: [.destructive])

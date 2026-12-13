@@ -12,6 +12,14 @@ Native SwiftUI client for [Plex Open Web](https://github.com/spirosrap/plex-open
 - Offline downloads with artwork, text tracks, local playback position, storage usage, and removal from the device.
 - Light, dark and system appearance.
 
+## New in 1.2.0
+
+- **Play Queue:** Quick Play, Resume and Start Over keep the remaining playable entries. Autoplay respects the switch, cancels an active countdown when disabled, and stops at the end of the queue.
+- **Downloads:** Return to the saved shelf after relaunch. Only local removal is available here, even when connected. In the main library, permanent deletion requires a live server response enabling it. Per-title storage includes artwork, captions and metadata; missing or truncated videos are flagged instead of silently streaming.
+- **Subtitles:** Opening the picker refreshes available tracks and fills missing offline files when connected. Search all languages and see the language, rating, download count, trusted source, SDH and AI translation information when available.
+- **Playback:** Resume timestamps, watched percentage, direct previous/next episode buttons, automatically hiding player tools and captioned Picture in Picture on supported devices.
+- **Browsing:** Each library remembers its genre. Detail views and downloads share in-flight metadata with prefetches. Offline status distinguishes network restrictions, missing private routes and server errors.
+
 ## New in 1.1.0
 
 - **Library management:** Add or remove movies from manual collections, create and rename collections, and delete a collection without deleting the movies. Smart collections stay read-only.
@@ -38,7 +46,7 @@ The Xcode project is included. No third-party Swift dependencies or build-time s
 
 ## iOS behavior
 
-- Video and ZIP transfers use a background URL session. Preparation and subtitle collection happen before the video transfer. If iOS suspends the app during preparation, return to the app to continue. Force-quitting can interrupt transfers. Notification permission is optional; Downloads always has progress and cancellation controls.
+- Video and ZIP transfers use a background URL session. The app requests extra time to prepare downloads, including continued processing on iOS 26 and later. iOS controls scheduling and may interrupt work. Pending preparations can resume during a background processing opportunity or on the next connected launch. Force-quitting can interrupt transfers. Notification permission is optional.
 - ZIP files are private copies until exported. Removing a ZIP from Downloads does not delete files previously exported to Files. Offline playback progress stays local.
-- Offline mode uses network reachability and server errors, not a direct reading of the Airplane Mode switch or another app's VPN status. It stays offline until Reconnect now is selected.
-- AVKit handles Picture in Picture and background playback. The custom subtitle overlay and Skip Intro button appear inside the app, not in the system Picture in Picture window.
+- Offline mode uses network reachability, local tunnel addresses and server errors. These signals do not reveal the Airplane Mode switch or guarantee another app's VPN session. Reconnect is manual.
+- With a WebVTT track selected, the player prepares a captioned Picture in Picture stream and offers it in Playback options when available. It uses the same playback clock as the inline player. Without captions, or when frames are unavailable, the player keeps the native AVKit controls. Skip Intro remains inside the app.

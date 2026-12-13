@@ -24,7 +24,6 @@ struct HomeView: View {
                             active: store.selection.library == library.key) {
                             var value = store.selection
                             if value.library != library.key {
-                                value.genre = ""
                                 value.library = library.key
                                 store.select(value)
                             } else { store.reload() }
@@ -82,7 +81,7 @@ struct HomeView: View {
             .refreshable { store.reload() }
         }
         .background(Color.paper(scheme).ignoresSafeArea())
-        .onChange(of: store.connection.available) { _, available in
+        .onChange(of: store.connection.status.available) { _, available in
             if available == false, store.online, store.player == nil, !store.downloads.items.isEmpty,
                store.downloads.jobs.isEmpty, store.path.isEmpty { store.useOffline() }
         }
@@ -118,7 +117,7 @@ struct HomeView: View {
             }
             if store.selection.shelf == .queue {
                 Button {
-                    if let item = store.page.first { store.play(item, upcoming: Array(store.page.dropFirst())) }
+                    if let item = store.page.first(where: \.playable) { store.play(item) }
                 } label: { Image(systemName: "play.fill").frame(width: 44, height: 44) }
                     .disabled(store.page.isEmpty).accessibilityLabel("Play queue")
             } else if store.selection.shelf.allowsGenre {
@@ -261,8 +260,8 @@ struct Art: View {
             .accessibilityHidden(true)
             .task(id: "\(source ?? item.id)-\(store.libraryRevision)-\(store.online)") {
                 bitmap = nil
-                let local = !store.online || !wide ? store.downloads.poster(item) : nil
-                let result = await store.cache.artwork(source: source, local: local, api: store.online ? store.client : nil)
+                let local = !store.browsingServer || !wide ? store.downloads.poster(item) : nil
+                let result = await store.cache.artwork(source: source, local: local, api: store.browsingServer ? store.client : nil)
                 if !Task.isCancelled { bitmap = result }
             }
     }

@@ -82,6 +82,7 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle(store.online ? "Downloads" : "Offline library")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, prompt: "Search downloads")
         .toolbar {
             if !selecting {
@@ -99,7 +100,11 @@ struct DownloadsView: View {
                 HStack {
                     Button("Clear") { selected.removeAll() }
                     Spacer()
-                    Text("\(selected.count) selected").font(.subheadline)
+                    VStack {
+                        Text("\(selected.count) selected").font(.subheadline)
+                        let bytes = selected.reduce(Int64(0)) { $0 + (downloads.sizes[$1] ?? 0) }
+                        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).font(.caption)
+                    }
                     Spacer()
                     Button("Remove", systemImage: "trash", role: .destructive) {
                         removing = downloads.items.filter { selected.contains($0.id) }
@@ -135,6 +140,10 @@ struct DownloadsView: View {
                 if let show = item.grandparentTitle { Text(show).font(.caption).foregroundStyle(.secondary) }
                 Text(item.displayTitle).font(.headline).foregroundStyle(.primary).lineLimit(3)
                 Text(item.posterCaption).font(.subheadline)
+                if downloads.incomplete(item) {
+                    Label("Incomplete download", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 Text(ByteCountFormatter.string(fromByteCount: downloads.sizes[item.id] ?? 0, countStyle: .file))
                     .font(.caption).foregroundStyle(.secondary)
             }

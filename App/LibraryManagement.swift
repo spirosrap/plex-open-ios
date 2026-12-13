@@ -25,7 +25,7 @@ struct LibraryManagement: View {
                     }
                 }
             }
-            if item.playable {
+            if item.playable && store.mayDelete {
                 row("Delete from server", "trash", destructive: true) { deleting = true }
                     .disabled(store.downloads.jobs[item.id] != nil)
             }

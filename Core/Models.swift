@@ -62,6 +62,7 @@ struct Selection: Hashable, Codable {
 }
 
 struct Bootstrap: Codable {
+    let mediaDeletionEnabled: Bool?
     struct Server: Codable { let friendlyName: String? }
     let authenticated: Bool
     let server: Server?
@@ -128,9 +129,44 @@ struct SubtitleSearch: Decodable {
 
     struct Match: Identifiable, Decodable {
         let fileId: Int?
-        let fileName, release, languageName: String?
+        let fileName, release, language, languageName: String?
         let downloads: Int?
+        let rating: Double?
+        let trusted, hearingImpaired, aiTranslated: Bool
         var id: Int { fileId ?? -1 }
+
+        private enum CodingKeys: CodingKey {
+            case fileId, fileName, release, language, languageName, downloads, rating, trusted, hearingImpaired, aiTranslated
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            func string(_ key: CodingKeys) -> String? { try? values.decode(String.self, forKey: key) }
+            func int(_ key: CodingKeys) -> Int? { (try? values.decode(Int.self, forKey: key)) ?? string(key).flatMap(Int.init) }
+            func flag(_ key: CodingKeys) -> Bool { (try? values.decode(Bool.self, forKey: key)) == true }
+            fileId = int(.fileId)
+            fileName = string(.fileName)
+            release = string(.release)
+            language = string(.language)
+            languageName = string(.languageName)
+            downloads = int(.downloads)
+            rating = (try? values.decode(Double.self, forKey: .rating)) ?? string(.rating).flatMap(Double.init)
+            trusted = flag(.trusted)
+            hearingImpaired = flag(.hearingImpaired)
+            aiTranslated = flag(.aiTranslated)
+        }
+
+        var details: String {
+            [languageName ?? language, rating.map { String(format: "%.1f/10", $0) },
+             downloads.map { "\($0.formatted()) downloads" }, trusted ? "Trusted" : nil,
+             hearingImpaired ? "SDH" : nil, aiTranslated ? "AI translated" : nil]
+                .compactMap { $0 }.joined(separator: " / ")
+        }
+
+        func downloadLanguage(fallback: String) -> String {
+            if let language, !language.isEmpty, language != "all" { return language }
+            return fallback == "all" ? "und" : fallback
+        }
     }
 }
 
@@ -184,6 +220,7 @@ struct Media: Identifiable, Codable, Hashable {
     let duration: Int64?
     var viewOffset: Int64?
     var savedPlayback: SavedStream?
+    var offlineVideoBytes: Int64?
     let media: Info?
     let playback: Playback?
     var subtitles: [Caption]?
@@ -218,6 +255,20 @@ struct Media: Identifiable, Codable, Hashable {
     var fraction: Double {
         guard let duration, duration > 0 else { return 0 }
         return min(1, Double(resume) / Double(duration))
+    }
+
+    var playLabel: String {
+        guard resume > 0 else { return "Play" }
+        let seconds = Int(resume / 1000)
+        let clock = seconds >= 3600
+            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return "Resume " + clock
+    }
+
+    var watchedLabel: String? {
+        if fraction > 0 { return "\(min(99, max(1, Int((fraction * 100).rounded()))))% watched" }
+        return watched ? "Watched" : nil
     }
     var remaining: String {
         var time = durationText ?? ""

@@ -78,6 +78,7 @@ private final class SameServer: NSObject, URLSessionTaskDelegate {
 final class Client: Sendable {
     let endpoint: Endpoint
     let network: URLSession
+    private let flights = MetadataFlights()
 
     init(_ endpoint: Endpoint) {
         self.endpoint = endpoint
@@ -129,25 +130,36 @@ final class Client: Sendable {
         return data
     }
 
-    func bootstrap(_ selection: Selection) async throws -> Bootstrap {
+    func bootstrap(_ selection: Selection, quick: Bool = false) async throws -> Bootstrap {
         var query = selection.query()
         query["includeBrowse"] = "1"
         query["libraryKey"] = selection.library
-        let result: Bootstrap = try await get("/api/bootstrap", query)
+        var request = URLRequest(url: try endpoint.url("/api/bootstrap", query))
+        if quick { request.timeoutInterval = 8 }
+        let result: Bootstrap = try await decode(request)
         guard result.authenticated else { throw ServerError.session }
         return result
     }
 
     func metadata(_ id: String, refresh: Bool = false) async throws -> Media {
+        let items = try await flights.fetch([id], refresh: refresh) { [self] _ in
+            [try await single(id, refresh: refresh)]
+        }
+        if let item = items.first { return item }
+        // A prefetch batch may omit a title that is still available individually.
+        return try await single(id, refresh: refresh)
+    }
+
+    private func single(_ id: String, refresh: Bool) async throws -> Media {
         let result: ResultItem = try await get("/api/metadata/" + id, refresh ? ["refresh": "1"] : [:])
         guard let item = result.item, item.id == id else { throw ServerError.media }
         return item
     }
 
     func batch(_ ids: [String]) async throws -> [Media] {
-        let keys = Array(ids.prefix(12))
-        guard !keys.isEmpty else { return [] }
-        let result: Page = try await get("/api/metadata-batch", ["ratingKeys": keys.joined(separator: ",")])
-        return result.items.filter { keys.contains($0.id) }
+        try await flights.fetch(Array(ids.prefix(12)), batch: true) { [self] keys in
+            let result: Page = try await get("/api/metadata-batch", ["ratingKeys": keys.joined(separator: ",")])
+            return result.items
+        }
     }
 }

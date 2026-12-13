@@ -125,22 +125,51 @@ final class LibraryCache {
 @Observable @MainActor
 final class Reachability {
     private let monitor = NWPathMonitor()
-    var available: Bool?
-    var tunnel = false
+    private(set) var status = ConnectionStatus()
+    private var failure: Error?
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
+            let restricted = path.status == .unsatisfied &&
+                [.cellularDenied, .localNetworkDenied, .wifiDenied].contains(path.unsatisfiedReason)
+            let current = ConnectionStatus(available: path.status == .satisfied,
+                                           privateRoute: Self.hasPrivateRoute(), restricted: restricted)
             Task { @MainActor in
-                self?.available = path.status == .satisfied
-                self?.tunnel = path.usesInterfaceType(.other)
+                if self?.status != current { self?.failure = nil }
+                self?.status = current
             }
         }
         monitor.start(queue: DispatchQueue(label: "PlexOpen.Network"))
     }
 
-    func explanation(tailnet: Bool, fallback: String) -> String {
-        if available == false { return "No network connection. Check Airplane Mode, Wi-Fi or mobile data." }
-        if tailnet && !tunnel { return "Private server unreachable. Check your Tailscale connection." }
-        return fallback.isEmpty ? "Offline. Reconnect when your server is available." : fallback
+    // Only inspect local tunnel addresses. A generic VPN is not evidence of a tailnet route.
+    private nonisolated static func hasPrivateRoute() -> Bool {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return false }
+        defer { freeifaddrs(head) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = head
+        while let entry = cursor?.pointee {
+            cursor = entry.ifa_next
+            guard entry.ifa_flags & UInt32(IFF_UP) != 0, String(cString: entry.ifa_name).hasPrefix("utun"),
+                  let address = entry.ifa_addr else { continue }
+            let bytes: [UInt8]
+            switch Int32(address.pointee.sa_family) {
+            case AF_INET:
+                let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                bytes = withUnsafeBytes(of: ip) { Array($0) }
+            case AF_INET6:
+                let ip = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+                bytes = withUnsafeBytes(of: ip) { Array($0) }
+            default: continue
+            }
+            if ConnectionStatus.tailnetAddress(bytes) { return true }
+        }
+        return false
+    }
+
+    func report(_ error: Error?) { failure = error }
+
+    func explanation(tailnet: Bool) -> String {
+        status.message(tailnet: tailnet, failure: failure)
     }
 }

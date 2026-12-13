@@ -23,13 +23,24 @@ final class Store {
     var loadError: String?
     var error: String?
     var player: PlaybackRequest?
-    var path: [Route] = []
+    var path: [Route] = [] {
+        didSet {
+            if online, !downloads.namespace.isEmpty, path.contains(.downloads) != oldValue.contains(.downloads) {
+                UserDefaults.standard.set(path.contains(.downloads), forKey: downloadsKey)
+                if path.contains(.downloads) { warmTask?.cancel(); resumeTask?.cancel() }
+                else { refreshResume(); warm(page) }
+            }
+        }
+    }
+    private(set) var deletionEnabled = false
+    var browsingServer: Bool { online && !path.contains(.downloads) }
+    var mayDelete: Bool { browsingServer && deletionEnabled }
     let downloads = Downloads.shared
     var libraryRevision = 0
     let cache = LibraryCache()
     let connection = Reachability()
-    var tailnet: Bool { client?.endpoint.base.host?.hasSuffix(".ts.net") == true }
-    var offlineMessage: String { connection.explanation(tailnet: tailnet, fallback: loginMessage) }
+    var tailnet: Bool { ConnectionStatus.usesTailnet(client?.endpoint.base.host) }
+    var offlineMessage: String { connection.explanation(tailnet: tailnet) }
     private var warmTask: Task<Void, Never>?
     var showResume = UserDefaults.standard.object(forKey: "showResume") as? Bool ?? true {
         didSet {
@@ -42,6 +53,8 @@ final class Store {
     private var resumeTask: Task<Void, Never>?
     private var browseTask: Task<Void, Never>?
     private var selectionKey: String { "selection." + downloads.namespace }
+    private var downloadsKey: String { "openDownloads." + downloads.namespace }
+    private func genreKey(_ library: String) -> String { selectionKey + ".genre." + library }
     var library: Library? { libraries.first { $0.key == selection.library } }
     var online: Bool { phase == .signedIn }
 
@@ -73,20 +86,22 @@ final class Store {
             selection = UserDefaults.standard.data(forKey: selectionKey)
                 .flatMap { try? JSONDecoder().decode(Selection.self, from: $0) } ?? Selection()
             if password == nil, !downloads.items.isEmpty {
-                if connection.available == nil { try? await Task.sleep(for: .milliseconds(90)) }
-                if connection.available == false || (starting && UserDefaults.standard.bool(forKey: "stayOffline")) {
+                if connection.status.available == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                if connection.status.available == false || (starting && UserDefaults.standard.bool(forKey: "stayOffline")) {
                     useOffline()
                     return
                 }
             }
             let request = selection
             let revision = generation
+            let restoreDownloads = starting && UserDefaults.standard.bool(forKey: downloadsKey)
             if starting, !(HTTPCookieStorage.shared.cookies(for: endpoint.base) ?? []).isEmpty,
+               !restoreDownloads, !tailnet || connection.status.privateRoute,
                let cached = cache.snapshot(for: request) {
                 show(cached, cached: true)
             }
             let data: Bootstrap
-            do { data = try await api.bootstrap(request) }
+            do { data = try await api.bootstrap(request, quick: !downloads.items.isEmpty && password == nil) }
             catch {
                 guard api === client, revision == generation else { return }
                 throw error
@@ -95,6 +110,7 @@ final class Store {
             UserDefaults.standard.removeObject(forKey: "stayOffline")
             UserDefaults.standard.removeObject(forKey: "signedOut")
             if phase != .signedIn { path = [] }
+            if restoreDownloads { path = [.downloads] }
             show(data, cached: false)
             downloads.repair(using: api)
         } catch {
@@ -102,9 +118,11 @@ final class Store {
                 signOut()
                 loginMessage = error.localizedDescription
             } else if password == nil, !downloads.items.isEmpty {
-                useOffline(error.localizedDescription)
+                useOffline(error)
             } else {
-                loginMessage = error.localizedDescription
+                let host = (try? Endpoint(address))?.base.host
+                loginMessage = error is URLError ? connection.status.message(
+                    tailnet: ConnectionStatus.usesTailnet(host), failure: error) : error.localizedDescription
                 phase = .login
             }
         }
@@ -112,6 +130,7 @@ final class Store {
 
     private func show(_ data: Bootstrap, cached: Bool) {
         serverName = data.server?.friendlyName ?? "Plex"
+        deletionEnabled = !cached && data.mediaDeletionEnabled == true
         version = data.version ?? ""
         libraries = data.libraries ?? []
         saved = Set(data.ratingKeys ?? [])
@@ -130,7 +149,7 @@ final class Store {
         }
     }
 
-    func useOffline(_ message: String = "") {
+    func useOffline(_ failure: Error? = nil) {
         generation += 1
         warmTask?.cancel()
         browseTask?.cancel()
@@ -138,13 +157,15 @@ final class Store {
         downloads.stopRepairs()
         loading = false
         loadingMore = false
-        path = []
-        loginMessage = message
-        UserDefaults.standard.set(true, forKey: "stayOffline")
         phase = .offline
+        path = []
+        connection.report(failure)
+        loginMessage = ""
+        UserDefaults.standard.set(true, forKey: "stayOffline")
     }
 
     func signOut() {
+        deletionEnabled = false
         warmTask?.cancel()
         cache.reset(erase: true)
         UserDefaults.standard.removeObject(forKey: "stayOffline")
@@ -180,7 +201,14 @@ final class Store {
 
     func select(_ newValue: Selection) {
         guard newValue != selection else { return }
+        let previous = selection
+        if previous.library != newValue.library {
+            UserDefaults.standard.set(previous.genre, forKey: genreKey(previous.library))
+        }
         selection = newValue
+        if previous.library != newValue.library {
+            selection.genre = UserDefaults.standard.string(forKey: genreKey(selection.library)) ?? ""
+        }
         reload()
     }
 
@@ -207,7 +235,7 @@ final class Store {
             } catch {
                 guard request == generation else { return }
                 if case ServerError.session = error { report(error) }
-                else if error is URLError, !downloads.items.isEmpty { useOffline(error.localizedDescription) }
+                else if error is URLError, !downloads.items.isEmpty { useOffline(error) }
                 else { loadError = error.localizedDescription }
             }
         }
@@ -246,6 +274,7 @@ final class Store {
 
     func refreshResume() {
         resumeTask?.cancel()
+        guard browsingServer else { return }
         guard online, showResume, selection.showResume, let api = client, let key = library?.key else {
             onDeck = []
             return
@@ -283,8 +312,10 @@ final class Store {
         if selection.shelf == (list ? .mylist : .queue) { reload() }
     }
 
-    func play(_ item: Media, restart: Bool = false, upcoming: [Media] = []) {
-        player = PlaybackRequest(item: item, restart: restart, upcoming: upcoming)
+    func play(_ item: Media, restart: Bool = false, adjacent: Bool = false) {
+        let fromQueue = !adjacent && selection.shelf == .queue && (path.isEmpty || path == [.title(item)])
+        let context = PlaybackContext.start(item, downloads: !browsingServer, queue: fromQueue ? page : nil)
+        player = PlaybackRequest(item: item, restart: restart, context: context)
     }
 
     func progressKey(_ item: Media) -> String { "position." + downloads.namespace + "." + item.id }
@@ -302,6 +333,7 @@ final class Store {
         cache.invalidateMetadata()
         if let position = page.firstIndex(of: media) { page[position] = media }
         downloads.update(media)
+        guard browsingServer else { return }
         if [.unwatched, .resume].contains(selection.shelf) { reload() }
         else { refreshResume() }
     }
@@ -317,7 +349,7 @@ final class Store {
 
     func warm(_ items: [Media]) {
         warmTask?.cancel()
-        guard let api = client, online else { return }
+        guard let api = client, browsingServer else { return }
         let keys = items.prefix(10).filter { $0.playable && cache.fresh($0.id) == nil }.map(\.id)
         guard !keys.isEmpty else { return }
         warmTask = Task {
@@ -361,7 +393,7 @@ struct PlaybackRequest: Identifiable {
     let id = UUID()
     var item: Media
     var restart: Bool
-    var upcoming: [Media]
+    let context: PlaybackContext
 }
 
 enum Route: Hashable {

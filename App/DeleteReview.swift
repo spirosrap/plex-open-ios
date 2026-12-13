@@ -57,7 +57,7 @@ struct DeleteReview: View {
             .toolbar { Button("Cancel") { dismiss() } }
             .disabled(busy).overlay { if busy { ProgressView() } }
             .task(id: retry) {
-                guard let api = store.client else { return }
+                guard store.mayDelete, let api = store.client else { return }
                 failure = nil
                 typed = ""
                 do {
@@ -80,7 +80,7 @@ struct DeleteReview: View {
     }
 
     private func execute(_ plan: DeletePlan) {
-        guard !busy, let api = store.client else { return }
+        guard !busy, store.mayDelete, let api = store.client else { return }
         busy = true
         let phrase = typed
         typed = ""

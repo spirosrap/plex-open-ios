@@ -150,17 +150,13 @@ struct DetailView: View {
                         Text(show).foregroundStyle(.secondary).font(.headline)
                     }
                     Text(media.displayTitle).font(.title.bold())
-                    let info = [media.posterCaption, media.contentRating, media.media?.videoResolution?.uppercased()]
+                    let info = [media.posterCaption, media.contentRating, media.media?.videoResolution?.uppercased(), media.watchedLabel]
                         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  \u{00b7}  ")
                     Text(info).font(.subheadline).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button {
-                        let queue = store.online && !store.path.contains(.downloads) && store.selection.shelf == .queue
-                            ? Array(store.page.drop { $0.id != media.id }.dropFirst()) : []
-                        store.play(media, upcoming: queue)
-                    } label: {
-                        Label(media.resume > 0 ? "Resume" : "Play", systemImage: "play.fill")
+                    Button { store.play(media) } label: {
+                        Label(media.playLabel, systemImage: "play.fill")
                             .frame(maxWidth: .infinity, minHeight: 50)
                     }.buttonStyle(Primary())
                     if media.resume > 0 {
@@ -170,12 +166,18 @@ struct DetailView: View {
                         }.accessibilityLabel("Start over")
                     }
                 }
+                .disabled(store.downloads.incomplete(media))
+                .opacity(store.downloads.incomplete(media) ? 0.45 : 1)
+                if store.downloads.incomplete(media) {
+                    Label("Incomplete download. Remove this copy and save the title again.", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
                 if let failure {
                     Button { refresh += 1 } label: {
                         Label(failure + " Retry", systemImage: "arrow.clockwise")
                     }.font(.footnote)
                 }
-                if store.online {
+                if store.browsingServer {
                     HStack {
                         MembershipButton(item: media, list: true)
                         MembershipButton(item: media, list: false)
@@ -193,7 +195,7 @@ struct DetailView: View {
                     }
                     Divider()
                     downloadAction(media)
-                    if store.online {
+                    if store.browsingServer {
                         RemoteCopies(item: media)
                         Divider()
                         Button { mark(media) } label: {
@@ -218,7 +220,10 @@ struct DetailView: View {
             }
         }
         .task(id: refresh) {
-            guard store.online, let api = store.client else { return }
+            guard store.browsingServer, let api = store.client else {
+                detailed = store.downloads.items.first { $0.id == initial.id } ?? initial
+                return
+            }
             failure = nil
             do {
                 detailed = try await store.metadata(initial.id, refresh: refresh > 0)
@@ -249,7 +254,7 @@ struct DetailView: View {
                 action("Remove download", "trash", ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                     .foregroundStyle(.red)
             }
-        } else if let api = store.client, store.online {
+        } else if let api = store.client, store.browsingServer {
             Button { store.downloads.save(media, using: api) } label: {
                 action("Save offline", "arrow.down.circle")
             }.disabled(store.downloads.preparing.contains(media.id))
@@ -257,14 +262,14 @@ struct DetailView: View {
     }
 
     private func adjacent(_ label: String, _ media: Media) -> some View {
-        NavigationLink(value: Route.title(media)) {
+        Button { store.play(media, adjacent: true) } label: {
             HStack {
                 Text(label).foregroundStyle(.secondary)
                 Text(media.displayTitle).lineLimit(2)
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: "play.fill")
             }.font(.subheadline).frame(minHeight: 44)
-        }
+        }.accessibilityLabel("Play \(label.lowercased()) episode: \(media.displayTitle)")
     }
 
     private func mark(_ media: Media) {

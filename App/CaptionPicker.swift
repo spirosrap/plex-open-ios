@@ -21,13 +21,14 @@ struct CaptionPicker: View {
                     choice("Off", id: "off")
                     ForEach(current.tracks) { track in choice(track.name, id: track.id, source: track.details) }
                     if store.online {
-                        Button("Refresh tracks", systemImage: "arrow.clockwise") { refresh() }.disabled(busy)
+                        Button("Refresh tracks", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(busy)
                     }
                 }
                 if store.online {
                     Section("OpenSubtitles") {
                         TextField("Title or filename", text: $query).autocorrectionDisabled().onSubmit(search)
                         Picker("Language", selection: $language) {
+                            Text("All languages").tag("all")
                             ForEach(languages, id: \.self) { code in
                                 Text(Locale.current.localizedString(forLanguageCode: code) ?? code).tag(code)
                             }
@@ -40,8 +41,14 @@ struct CaptionPicker: View {
                         Button {
                             pending = match
                         } label: {
-                            Label(match.fileName ?? match.release ?? "Subtitle", systemImage: "arrow.down.circle")
-                                .font(.subheadline)
+                            Label {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(match.fileName ?? match.release ?? "Subtitle").font(.subheadline)
+                                    if !match.details.isEmpty {
+                                        Text(match.details).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            } icon: { Image(systemName: "arrow.down.circle") }
                         }.disabled(busy)
                     }
                 }
@@ -49,6 +56,7 @@ struct CaptionPicker: View {
             .navigationTitle("Subtitles").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .onAppear { query = media.subtitleQuery }
+            .task(id: media.id) { await refresh() }
             .confirmationDialog("Add subtitle to the Plex server?", isPresented: Binding(
                 get: { pending != nil }, set: { if !$0 { pending = nil } }),
                 titleVisibility: .visible, presenting: pending) { match in
@@ -57,23 +65,27 @@ struct CaptionPicker: View {
         }
     }
 
-    private func refresh() {
-        guard let api = store.client else { return }
+    private func refresh() async {
+        guard store.online, !busy, let api = store.client else { return }
         busy = true
         message = ""
-        Task {
-            defer { busy = false }
-            do {
-                let result = try await store.downloads.refreshTracks(media, using: api)
-                fresh = result
-                store.cache.insert([result])
-                onChange(result)
-                if store.downloads.video(result) != nil {
-                    let missing = result.tracks.filter { !FileManager.default.fileExists(atPath: store.downloads.subtitle(result, $0).path) }
-                    message = missing.isEmpty ? "Offline subtitles updated." : "\(missing.count) tracks couldn't be saved offline."
-                }
-            } catch { message = error.localizedDescription }
-        }
+        defer { busy = false }
+        do {
+            let result = try await store.downloads.refreshTracks(media, using: api)
+            guard !Task.isCancelled, store.online, api === store.client else { return }
+            fresh = result
+            store.cache.insert([result])
+            let selected = store.trackID(result)
+            if let stream = result.tracks.first(where: { $0.id == selected })?.streamId,
+               UserDefaults.standard.string(forKey: store.trackKey(result)) == selected {
+                UserDefaults.standard.set(stream, forKey: store.trackKey(result) + ".stream")
+            }
+            onChange(result)
+            if store.downloads.video(result) != nil {
+                let missing = result.tracks.filter { !FileManager.default.fileExists(atPath: store.downloads.subtitle(result, $0).path) }
+                message = missing.isEmpty ? "Offline subtitles updated." : "\(missing.count) tracks couldn't be saved offline."
+            }
+        } catch { if !Task.isCancelled { message = error.localizedDescription } }
     }
 
     private func choice(_ label: String, id: String, source: String = "") -> some View {
@@ -140,7 +152,7 @@ struct CaptionPicker: View {
             defer { busy = false }
             do {
                 let result: NewCaption = try await client.post("/api/subtitle-download",
-                    ["ratingKey": media.id, "language": language, "fileId": fileID])
+                    ["ratingKey": media.id, "language": match.downloadLanguage(fallback: language), "fileId": fileID])
                 var updated = current
                 updated.subtitles = [result.subtitle] + current.tracks.filter { $0.id != result.subtitle.id }
                 select(result.subtitle.id, updated)

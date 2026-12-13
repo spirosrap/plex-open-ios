@@ -19,6 +19,8 @@ final class Downloads {
     private(set) var sizes: [String: Int64] = [:]
     var error: String?
     private var tasks: [String: Task<Void, Never>] = [:]
+    private var preparations = Set<String>()
+    var isPreparingDownload: Bool { !preparations.isEmpty }
     private var folder: URL = .applicationSupportDirectory
     private let files = FileManager.default
 
@@ -68,11 +70,14 @@ final class Downloads {
                     continue
                 }
                 guard let data = try? Data(contentsOf: url.appending(path: "item.json")),
-                      let media = try? JSONDecoder().decode(Media.self, from: data),
-                      directory(media).lastPathComponent == url.lastPathComponent,
-                      let size = fileSize(url.appending(path: "video.mp4")), size > 0 else { continue }
+                      var media = try? JSONDecoder().decode(Media.self, from: data),
+                      directory(media).lastPathComponent == url.lastPathComponent else { continue }
+                if media.offlineVideoBytes == nil {
+                    media.offlineVideoBytes = OfflineCopy.expectedBytes(media, actual: fileSize(url.appending(path: "video.mp4")))
+                    if media.offlineVideoBytes != nil { try? persist(media) }
+                }
                 items.append(media)
-                sizes[media.id] = size
+                sizes[media.id] = OfflineCopy.size(in: url)
             }
             items.sort { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
         } catch { self.error = error.localizedDescription }
@@ -84,8 +89,18 @@ final class Downloads {
 
     func video(_ media: Media) -> URL? {
         let file = directory(media).appending(path: "video.mp4")
-        guard let size = sizes[media.id], fileSize(file) == size else { return nil }
+        guard let saved = items.first(where: { $0.id == media.id }),
+              OfflineCopy.complete(expected: saved.offlineVideoBytes, actual: fileSize(file)) else { return nil }
         return file
+    }
+
+    func incomplete(_ media: Media) -> Bool {
+        sizes[media.id] != nil && video(media) == nil
+    }
+
+    private func persist(_ media: Media) throws {
+        try JSONEncoder().encode(media).write(to: directory(media).appending(path: "item.json"), options: .atomic)
+        sizes[media.id] = OfflineCopy.size(in: directory(media))
     }
 
     func poster(_ media: Media) -> URL? {
@@ -104,7 +119,7 @@ final class Downloads {
         items[index].viewCount = media.viewCount
         items[index].introMarker = media.introMarker
         items[index].introAnalysis = media.introAnalysis
-        try? JSONEncoder().encode(items[index]).write(to: directory(media).appending(path: "item.json"), options: .atomic)
+        try? persist(items[index])
     }
 
     func keep(_ track: Caption, for media: Media, using api: Client) async throws {
@@ -117,7 +132,7 @@ final class Downloads {
         var saved = items[index]
         saved.subtitles = [track] + saved.tracks.filter { $0.id != track.id }
         try data.write(to: subtitle(saved, track), options: .atomic)
-        try JSONEncoder().encode(saved).write(to: directory(saved).appending(path: "item.json"), options: .atomic)
+        try persist(saved)
         items[index] = saved
     }
 
@@ -132,11 +147,13 @@ final class Downloads {
         stopRepairs()
         if !namespace.isEmpty {
             for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-                where url.lastPathComponent.hasPrefix("preparing-") {
+                where url.lastPathComponent.hasPrefix("preparing-") || url.lastPathComponent.hasPrefix("original-") {
                 try? files.removeItem(at: url)
             }
         }
         for job in active.values { transfers.cancel(job) }
+        preparations.removeAll()
+        PreparationTime.scheduleRetry(false)
         active = [:]
         progressByID = [:]
         preparing = []
@@ -208,20 +225,29 @@ final class Downloads {
         let id = job.item.id
         guard namespace == job.namespace, active[id]?.id == job.id, finishing.insert(job.id).inserted else { return }
         jobs[id] = "Verifying " + job.item.displayTitle
+        let assertion = UIApplication.shared.beginBackgroundTask(withName: "Verify offline media")
         Task {
-            defer { finishing.remove(job.id) }
+            defer {
+                finishing.remove(job.id)
+                if assertion != .invalid { UIApplication.shared.endBackgroundTask(assertion) }
+            }
             do {
                 guard let bytes = fileSize(job.payload), bytes > 0 else { throw ServerError.media }
                 if job.kind == .video {
                     let playable = try await AVURLAsset(url: job.payload).load(.isPlayable)
                     guard active[id]?.id == job.id else { return }
                     guard playable else { throw ServerError.reply("The saved video isn't playable.") }
-                    try JSONEncoder().encode(job.item).write(to: job.folder.appending(path: "item.json"), options: .atomic)
+                    guard job.expectedBytes.map({ $0 == bytes }) ?? true else {
+                        throw ServerError.reply("The saved video is incomplete.")
+                    }
+                    var saved = job.item
+                    saved.offlineVideoBytes = bytes
+                    try JSONEncoder().encode(saved).write(to: job.folder.appending(path: "item.json"), options: .atomic)
                     let destination = directory(job.item)
                     try files.moveItem(at: job.folder, to: destination)
                     try? files.removeItem(at: destination.appending(path: "transfer.json"))
-                    sizes[id] = bytes
-                    items.insert(job.item, at: 0)
+                    sizes[id] = OfflineCopy.size(in: destination)
+                    items.insert(saved, at: 0)
                 } else {
                     let target = folder.appending(path: "archive-" + hash(id), directoryHint: .isDirectory)
                     try files.createDirectory(at: target, withIntermediateDirectories: true)
@@ -254,31 +280,53 @@ final class Downloads {
         guard jobs[item.id] == nil, !preparing.contains(item.id),
               kind == .video ? sizes[item.id] == nil : archive(item) == nil else { return }
         let server = namespace
-        let record = folder.appending(path: "preparing-" + hash(item.id))
-        if kind == .video {
-            do { try JSONEncoder().encode(item).write(to: record, options: .atomic) }
-            catch { self.error = error.localizedDescription; return }
-        }
+        let record = folder.appending(path: (kind == .video ? "preparing-" : "original-") + hash(item.id))
+        do { try JSONEncoder().encode(item).write(to: record, options: .atomic) }
+        catch { self.error = error.localizedDescription; return }
+        preparations.insert(item.id)
+        PreparationTime.scheduleRetry(true)
+        let time = PreparationTime { [weak self] in self?.cancel(id: item.id) }
         jobs[item.id] = "Preparing " + item.displayTitle
         tasks[item.id] = Task {
+            var handedOff = false
             defer {
+                time.finish(success: handedOff)
                 if namespace == server && (!Task.isCancelled || tasks[item.id]?.isCancelled == true) {
-                    if kind == .video { try? files.removeItem(at: record) }
+                    try? files.removeItem(at: record)
+                    preparations.remove(item.id)
+                    if preparations.isEmpty { PreparationTime.scheduleRetry(false) }
                     tasks[item.id] = nil
                     if active[item.id] == nil { jobs[item.id] = nil }
                 }
             }
-            do {
+            if UIApplication.shared.applicationState == .active {
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
-                try Task.checkCancellation()
-                let media = try await client.metadata(item.id)
-                try Task.checkCancellation()
-                if kind == .original {
-                    guard let path = media.downloadOriginalUrl else { throw ServerError.media }
-                    let job = Transfer(id: UUID(), namespace: server, kind: kind, item: media, expectedBytes: nil)
-                    try queue(job, path: path, using: client)
-                } else { try await fetch(media, using: client) }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
+            for attempt in 0...3 {
+                do {
+                    try Task.checkCancellation()
+                    let media = try await client.metadata(item.id)
+                    try Task.checkCancellation()
+                    time.update(10, "Preparing server copy")
+                    if kind == .original {
+                        guard let path = media.downloadOriginalUrl else { throw ServerError.media }
+                        let job = Transfer(id: UUID(), namespace: server, kind: kind, item: media, expectedBytes: nil)
+                        try queue(job, path: path, using: client)
+                    } else { try await fetch(media, using: client, time: time) }
+                    handedOff = true
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    guard attempt < 3, let issue = error as? URLError,
+                          [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost,
+                           .cannotFindHost, .dnsLookupFailed].contains(issue.code) else {
+                        self.error = error.localizedDescription
+                        return
+                    }
+                    jobs[item.id] = "Retrying preparation (\(attempt + 1)/3) / " + item.displayTitle
+                    try? await Task.sleep(for: .seconds(5 << attempt))
+                }
+            }
         }
     }
 
@@ -326,7 +374,7 @@ final class Downloads {
         return result.savedPlayback
     }
 
-    private func fetch(_ item: Media, using api: Client) async throws {
+    private func fetch(_ item: Media, using api: Client, time: PreparationTime) async throws {
         var media = item
         let status: SavedStream
         if let saved = item.savedPlayback, saved.ready == true { status = saved }
@@ -341,13 +389,15 @@ final class Downloads {
         try files.createDirectory(at: seed.folder, withIntermediateDirectories: true)
         defer { if active[item.id]?.id != seed.id { try? files.removeItem(at: seed.folder) } }
         jobs[item.id] = "Saving artwork and subtitles for " + item.displayTitle
+        time.update(50, "Saving artwork")
         if let poster = media.posterUrl, let data = try? await api.data(poster) {
             try data.write(to: seed.folder.appending(path: "poster"))
         }
         var available: [Caption] = []
         let tracks = media.tracks
-        for track in tracks {
+        for (index, track) in tracks.enumerated() {
             try Task.checkCancellation()
+            time.update(60 + Int64(38 * index / tracks.count), "Saving subtitle \(index + 1) of \(tracks.count)")
             guard let url = track.subtitleUrl, let data = try? await api.data(url), !data.isEmpty else { continue }
             try data.write(to: seed.folder.appending(path: hash(track.id) + ".vtt"))
             available.append(track)
@@ -362,27 +412,35 @@ final class Downloads {
     func refreshMetadata(_ item: Media) {
         guard let index = items.firstIndex(of: item) else { return }
         var update = item
-        update.subtitles = items[index].subtitles
+        let tracks = Dictionary(uniqueKeysWithValues: item.tracks.map { ($0.id, $0) })
+        update.subtitles = items[index].tracks.map { tracks[$0.id] ?? $0 }
+        update.offlineVideoBytes = items[index].offlineVideoBytes
+        update.savedPlayback = items[index].savedPlayback
         update.viewCount = items[index].viewCount
         update.viewOffset = items[index].viewOffset
         items[index] = update
-        try? JSONEncoder().encode(update).write(to: directory(item).appending(path: "item.json"), options: .atomic)
+        try? persist(update)
     }
 
     func stopRepairs() { repairs?.cancel(); repairs = nil }
 
-    func repair(using api: Client) {
-        stopRepairs()
+    func resumePreparations(using api: Client) {
         for record in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            where record.lastPathComponent.hasPrefix("preparing-") {
+            where record.lastPathComponent.hasPrefix("preparing-") || record.lastPathComponent.hasPrefix("original-") {
+            let kind: Transfer.Kind = record.lastPathComponent.hasPrefix("original-") ? .original : .video
             guard let data = try? Data(contentsOf: record), let item = try? JSONDecoder().decode(Media.self, from: data),
-                  video(item) == nil, active[item.id] == nil else {
+                  kind == .video ? sizes[item.id] == nil : archive(item) == nil, active[item.id] == nil else {
                 try? files.removeItem(at: record)
                 continue
             }
-            save(item, using: api)
+            save(item, using: api, kind: kind)
         }
-        let ids = items.map(\.id)
+    }
+
+    func repair(using api: Client) {
+        stopRepairs()
+        resumePreparations(using: api)
+        let ids = items.filter { video($0) != nil }.map(\.id)
         repairs = Task {
             for start in stride(from: 0, to: ids.count, by: 12) {
                 guard !Task.isCancelled else { return }
@@ -402,6 +460,7 @@ final class Downloads {
         guard let path = item.posterUrl, video(item) != nil, let data = try? await api.data(path),
               namespace == server, !Task.isCancelled, video(item) != nil else { return }
         try? data.write(to: directory(item).appending(path: "poster"), options: .atomic)
+        sizes[item.id] = OfflineCopy.size(in: directory(item))
     }
 
     func refreshTracks(_ item: Media, using api: Client) async throws -> Media {
@@ -409,12 +468,16 @@ final class Downloads {
         let fresh = try await api.metadata(item.id, refresh: true)
         guard server == namespace else { throw CancellationError() }
         if video(item) == nil { return fresh }
-        for track in fresh.tracks where !files.fileExists(atPath: subtitle(item, track).path) {
+        for track in fresh.tracks where (fileSize(subtitle(item, track)) ?? 0) <= 0 {
             try Task.checkCancellation()
             guard server == namespace else { throw CancellationError() }
             try? await keep(track, for: item, using: api)
         }
-        guard server == namespace else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard server == namespace, let index = items.firstIndex(of: item) else { throw CancellationError() }
+        let current = fresh.tracks.filter { (fileSize(subtitle(item, $0)) ?? 0) > 0 }
+        let available = Set(current.map(\.id))
+        items[index].subtitles = current + items[index].tracks.filter { !available.contains($0.id) }
         refreshMetadata(fresh)
         var merged = fresh
         let ids = Set(fresh.tracks.map(\.id))

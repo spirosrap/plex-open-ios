@@ -218,8 +218,9 @@ struct SettingsView: View {
                 }
             }
             Section("Playback") {
-                Toggle("Autoplay next episode", isOn: $auto)
+                Toggle("Autoplay next title", isOn: $auto)
                 Picker("Subtitle search language", selection: $language) {
+                    Text("All languages").tag("all")
                     ForEach(languages, id: \.self) { code in
                         Text(Locale.current.localizedString(forLanguageCode: code) ?? code).tag(code)
                     }
