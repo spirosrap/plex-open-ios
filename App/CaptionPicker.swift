@@ -11,13 +11,18 @@ struct CaptionPicker: View {
     @State private var pending: SubtitleSearch.Match?
     @State private var busy = false
     @State private var message = ""
+    @State private var fresh: Media?
+    private var current: Media { fresh ?? media }
 
     var body: some View {
         NavigationStack {
             List {
                 Section("On this title") {
                     choice("Off", id: "off")
-                    ForEach(media.tracks) { track in choice(track.name, id: track.id) }
+                    ForEach(current.tracks) { track in choice(track.name, id: track.id, source: track.details) }
+                    if store.online {
+                        Button("Refresh tracks", systemImage: "arrow.clockwise") { refresh() }.disabled(busy)
+                    }
                 }
                 if store.online {
                     Section("OpenSubtitles") {
@@ -52,13 +57,35 @@ struct CaptionPicker: View {
         }
     }
 
-    private func choice(_ label: String, id: String) -> some View {
-        let selected = store.trackID(media)
+    private func refresh() {
+        guard let api = store.client else { return }
+        busy = true
+        message = ""
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await store.downloads.refreshTracks(media, using: api)
+                fresh = result
+                store.cache.insert([result])
+                onChange(result)
+                if store.downloads.video(result) != nil {
+                    let missing = result.tracks.filter { !FileManager.default.fileExists(atPath: store.downloads.subtitle(result, $0).path) }
+                    message = missing.isEmpty ? "Offline subtitles updated." : "\(missing.count) tracks couldn't be saved offline."
+                }
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func choice(_ label: String, id: String, source: String = "") -> some View {
+        let selected = store.trackID(current)
         return Button {
-            select(id, media)
+            select(id, current)
         } label: {
             HStack {
-                Text(label).foregroundStyle(.primary)
+                VStack(alignment: .leading) {
+                    Text(label).foregroundStyle(.primary)
+                    if !source.isEmpty { Text(source).foregroundStyle(.secondary).font(.caption) }
+                }
                 Spacer()
                 if selected == id { Image(systemName: "checkmark") }
             }
@@ -67,6 +94,14 @@ struct CaptionPicker: View {
 
     private func select(_ id: String, _ item: Media) {
         UserDefaults.standard.set(id, forKey: store.trackKey(item))
+        UserDefaults.standard.set(item.tracks.first { $0.id == id }?.streamId, forKey: store.trackKey(item) + ".stream")
+        store.cache.insert([item])
+        if store.online, let fields = item.subtitleSelection(id), let api = store.client {
+            Task {
+                do { let _: Outcome = try await api.post("/api/subtitle-selection", fields) }
+                catch { store.error = "Selected on this device. Plex could not save the selection." }
+            }
+        }
         if store.online, let client = store.client, let track = item.tracks.first(where: { $0.id == id }),
            store.downloads.video(item) != nil,
            !FileManager.default.fileExists(atPath: store.downloads.subtitle(item, track).path) {
@@ -106,8 +141,8 @@ struct CaptionPicker: View {
             do {
                 let result: NewCaption = try await client.post("/api/subtitle-download",
                     ["ratingKey": media.id, "language": language, "fileId": fileID])
-                var updated = media
-                updated.subtitles = [result.subtitle] + media.tracks.filter { $0.id != result.subtitle.id }
+                var updated = current
+                updated.subtitles = [result.subtitle] + current.tracks.filter { $0.id != result.subtitle.id }
                 select(result.subtitle.id, updated)
             } catch { message = error.localizedDescription }
         }
@@ -120,6 +155,10 @@ extension Store {
         let remembered = UserDefaults.standard.string(forKey: trackKey(item))
         if let remembered, remembered == "off" || item.tracks.contains(where: { $0.id == remembered }) {
             return remembered
+        }
+        if let stream = UserDefaults.standard.string(forKey: trackKey(item) + ".stream"),
+           let track = item.tracks.first(where: { $0.streamId == stream }) {
+            return track.id
         }
         return item.defaultTrack?.id ?? "off"
     }

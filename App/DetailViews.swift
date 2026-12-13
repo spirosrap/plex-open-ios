@@ -45,6 +45,7 @@ struct SearchView: View {
                 try Task.checkCancellation()
                 var seen = Set<String>()
                 results = page.items.filter { seen.insert($0.id).inserted }
+                store.warm(results)
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
@@ -58,86 +59,45 @@ struct ChildrenView: View {
     @State private var items: [Media]?
     @State private var failure: String?
     @State private var retry = 0
+    @State private var updated: Media?
+    @State private var confirmDeletion = false
 
     var body: some View {
         ScrollView {
             if let items {
                 if parent.type == "show" {
-                    MembershipButton(item: parent, list: true).padding(.horizontal)
+                    HStack {
+                        MembershipButton(item: parent, list: true)
+                    }.padding(.horizontal)
+                    LibraryManagement(item: updated ?? parent) { updated = $0 }.padding(.horizontal)
                 }
                 if items.isEmpty { ContentUnavailableView("No titles", systemImage: "film") }
                 else { MediaGrid(items: items).padding() }
             } else if let failure { RetryView(message: failure) { retry += 1 } }
             else { ProgressView().padding(40) }
         }
-        .navigationTitle(parent.title).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(updated?.title ?? parent.title).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if parent.type == "collection", parent.smart == false {
+                Button("Delete collection", systemImage: "trash", role: .destructive) { confirmDeletion = true }
+            }
+        }
+        .confirmationDialog("Delete \(parent.title)?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+            Button("Delete collection", role: .destructive) { Task { await store.deleteCollection(parent) } }
+        } message: { Text("The titles in this collection will stay in Plex.") }
+        .onChange(of: store.libraryRevision) { _, _ in retry += 1 }
         .task(id: retry) {
             guard let api = store.client else { return }
             failure = nil
             do {
                 let page: Page = try await api.get("/api/children/" + parent.id)
                 items = page.items
+                store.warm(page.items)
             } catch { failure = error.localizedDescription }
         }
     }
 }
 
-struct DownloadsView: View {
-    @Environment(Store.self) private var store
-    @State private var remove: Media?
-
-    var body: some View {
-        let downloads = store.downloads
-        List {
-            if !store.online {
-                Section {
-                    Label(store.loginMessage, systemImage: "wifi.slash")
-                    Button("Reconnect") {
-                        Task { await store.connect(address: store.serverURL, password: nil) }
-                    }.disabled(store.loginBusy)
-                    Button("Sign in") { store.signOut() }
-                }
-            }
-            if !downloads.jobs.isEmpty {
-                Section("In progress") {
-                    ForEach(downloads.jobs.keys.sorted(), id: \.self) { key in
-                        HStack {
-                            ProgressView()
-                            Text(downloads.jobs[key] ?? "Preparing")
-                            Spacer()
-                            Button("Cancel") { downloads.cancel(id: key) }
-                        }
-                    }
-                }
-            }
-            Section("\(downloads.items.count) downloaded  \u{00b7}  \(downloads.used)") {
-                if downloads.items.isEmpty { Text("No downloads on this device.").foregroundStyle(.secondary) }
-                ForEach(downloads.items) { item in
-                    NavigationLink(value: Route.title(item)) {
-                        HStack(spacing: 14) {
-                            Art(item: item).frame(width: 76).clipShape(RoundedRectangle(cornerRadius: 6))
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(item.displayTitle).font(.headline).lineLimit(3)
-                                Text(item.posterCaption).font(.subheadline)
-                                Text(ByteCountFormatter.string(fromByteCount: downloads.sizes[item.id] ?? 0,
-                                                                countStyle: .file)).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }.swipeActions {
-                        Button("Remove", role: .destructive) { remove = item }
-                    }
-                }
-            }
-        }
-        .navigationTitle("Downloads")
-        .confirmationDialog("Remove this download?", isPresented: Binding(get: { remove != nil },
-            set: { if !$0 { remove = nil } }), titleVisibility: .visible, presenting: remove) { item in
-            Button("Remove from this device", role: .destructive) {
-                do { try downloads.remove(item) } catch { store.report(error) }
-            }
-        } message: { item in Text(item.displayTitle) }
-    }
-}
 
 struct MembershipButton: View {
     @Environment(Store.self) private var store
@@ -196,7 +156,8 @@ struct DetailView: View {
                 }
                 HStack {
                     Button {
-                        let queue = store.selection.shelf == .queue ? Array(store.page.drop { $0.id != media.id }.dropFirst()) : []
+                        let queue = store.online && !store.path.contains(.downloads) && store.selection.shelf == .queue
+                            ? Array(store.page.drop { $0.id != media.id }.dropFirst()) : []
                         store.play(media, upcoming: queue)
                     } label: {
                         Label(media.resume > 0 ? "Resume" : "Play", systemImage: "play.fill")
@@ -233,11 +194,13 @@ struct DetailView: View {
                     Divider()
                     downloadAction(media)
                     if store.online {
+                        RemoteCopies(item: media)
                         Divider()
                         Button { mark(media) } label: {
                             action(media.watched ? "Mark unwatched" : "Mark watched",
                                    media.watched ? "eye.slash" : "eye")
                         }.disabled(updating)
+                        LibraryManagement(item: media) { detailed = $0 }
                     }
                 }.buttonStyle(.plain)
             }.padding()
@@ -258,8 +221,8 @@ struct DetailView: View {
             guard store.online, let api = store.client else { return }
             failure = nil
             do {
-                detailed = try await api.metadata(initial.id)
-                if initial.episode {
+                detailed = try await store.metadata(initial.id, refresh: refresh > 0)
+                if initial.episode && !store.path.contains(.downloads) {
                     neighbors = try await api.get("/api/episode-neighbors", ["ratingKey": initial.id])
                 }
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
@@ -278,17 +241,18 @@ struct DetailView: View {
     }
 
     @ViewBuilder private func downloadAction(_ media: Media) -> some View {
-        if let size = store.downloads.sizes[media.id] {
+        if let progress = store.downloads.jobs[media.id] {
+            Button { store.downloads.cancel(id: media.id) } label: { action("Cancel", "xmark.circle", progress) }
+            ProgressView(value: store.downloads.progressByID[media.id])
+        } else if let size = store.downloads.sizes[media.id] {
             Button { remove = true } label: {
                 action("Remove download", "trash", ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                     .foregroundStyle(.red)
             }
-        } else if let progress = store.downloads.jobs[media.id] {
-            Button { store.downloads.cancel(id: media.id) } label: { action("Cancel", "xmark.circle", progress) }
         } else if let api = store.client, store.online {
             Button { store.downloads.save(media, using: api) } label: {
                 action("Save offline", "arrow.down.circle")
-            }
+            }.disabled(store.downloads.preparing.contains(media.id))
         }
     }
 

@@ -138,9 +138,16 @@ final class Client: Sendable {
         return result
     }
 
-    func metadata(_ id: String) async throws -> Media {
-        let result: ResultItem = try await get("/api/metadata/" + id)
-        guard let item = result.item else { throw ServerError.media }
+    func metadata(_ id: String, refresh: Bool = false) async throws -> Media {
+        let result: ResultItem = try await get("/api/metadata/" + id, refresh ? ["refresh": "1"] : [:])
+        guard let item = result.item, item.id == id else { throw ServerError.media }
         return item
+    }
+
+    func batch(_ ids: [String]) async throws -> [Media] {
+        let keys = Array(ids.prefix(12))
+        guard !keys.isEmpty else { return [] }
+        let result: Page = try await get("/api/metadata-batch", ["ratingKeys": keys.joined(separator: ",")])
+        return result.items.filter { keys.contains($0.id) }
     }
 }

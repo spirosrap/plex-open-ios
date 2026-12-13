@@ -82,6 +82,10 @@ struct HomeView: View {
             .refreshable { store.reload() }
         }
         .background(Color.paper(scheme).ignoresSafeArea())
+        .onChange(of: store.connection.available) { _, available in
+            if available == false, store.online, store.player == nil, !store.downloads.items.isEmpty,
+               store.downloads.jobs.isEmpty, store.path.isEmpty { store.useOffline() }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .alert("Library scan", isPresented: Binding(get: { scanResult != nil },
             set: { if !$0 { scanResult = nil } })) {
@@ -245,11 +249,6 @@ struct Art: View {
     var wide = false
     var ratio: CGFloat { wide ? 1.94 : item.episode ? 16.0 / 9 : 2.0 / 3 }
     private var source: String? { wide && !item.episode ? (item.artUrl ?? item.posterUrl) : item.posterUrl }
-    private static let cache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 72 * 1024 * 1024
-        return cache
-    }()
 
     var body: some View {
         Color.secondary.opacity(0.15)
@@ -260,22 +259,11 @@ struct Art: View {
             }
             .clipped()
             .accessibilityHidden(true)
-            .task(id: source) {
+            .task(id: "\(source ?? item.id)-\(store.libraryRevision)-\(store.online)") {
                 bitmap = nil
-                let local = store.downloads.poster(item)
-                let key = (store.downloads.namespace + (source ?? item.id)) as NSString
-                if let saved = Self.cache.object(forKey: key) { bitmap = saved; return }
-                let data: Data?
-                if let local, !store.online || !wide {
-                    data = try? Data(contentsOf: local)
-                } else if let source, let api = store.client, store.online {
-                    data = try? await api.data(source)
-                } else { data = nil }
-                guard let data, let decoded = UIImage(data: data), !Task.isCancelled else { return }
-                let rendered = await decoded.byPreparingForDisplay() ?? decoded
-                guard !Task.isCancelled else { return }
-                Self.cache.setObject(rendered, forKey: key, cost: Int(rendered.size.width * rendered.size.height * 4))
-                bitmap = rendered
+                let local = !store.online || !wide ? store.downloads.poster(item) : nil
+                let result = await store.cache.artwork(source: source, local: local, api: store.online ? store.client : nil)
+                if !Task.isCancelled { bitmap = result }
             }
     }
 }
@@ -343,6 +331,7 @@ struct MediaGrid: View {
 
 private struct Poster: View {
     @Environment(Store.self) private var store
+    @State private var confirmDeletion = false
     let item: Media
 
     var body: some View {
@@ -361,6 +350,14 @@ private struct Poster: View {
                         .overlay(alignment: .bottom) { ProgressStrip(fraction: media.fraction) }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(.plain).accessibilityLabel("Open \(media.displayTitle)")
+                .contextMenu {
+                    if media.type == "collection", media.smart == false {
+                        Button("Delete collection", systemImage: "trash", role: .destructive) { confirmDeletion = true }
+                    }
+                }
+                .confirmationDialog("Delete \(media.title)?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+                    Button("Delete collection", role: .destructive) { Task { await store.deleteCollection(media) } }
+                } message: { Text("The titles in this collection will stay in Plex.") }
                 if media.playable {
                     Button { store.play(media) } label: { PlayGlyph() }
                         .buttonStyle(.plain).padding(5)

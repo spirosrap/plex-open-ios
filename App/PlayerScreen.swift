@@ -3,17 +3,21 @@ import SwiftUI
 
 private struct SystemPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
+    let fill: Bool
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
+        controller.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.exitsFullScreenWhenPlaybackEnds = false
         return controller
     }
 
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        controller.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
 }
 
 struct PlayerScreen: View {
@@ -32,6 +36,12 @@ struct PlayerScreen: View {
     @State private var selecting = false
     @AppStorage("playbackSpeed") private var speed = 1.0
     @State private var videoSize = CGSize.zero
+    @State private var fill = false
+    @State private var skipped = false
+    @State private var source = ""
+    @State private var copies = false
+    @State private var removeLocal = false
+    @State private var markerRevision = 0
     @State private var cues: [Cue] = []
     @State private var subtitle = ""
     @State private var trackID = "off"
@@ -51,7 +61,7 @@ struct PlayerScreen: View {
         VStack(spacing: 0) {
             controls
             ZStack {
-                SystemPlayer(player: player)
+                SystemPlayer(player: player, fill: fill)
                 if let failure {
                     VStack(spacing: 20) {
                         Text(failure).multilineTextAlignment(.center)
@@ -63,7 +73,7 @@ struct PlayerScreen: View {
                 if !subtitle.isEmpty {
                     GeometryReader { geo in
                         let bounds = CGRect(origin: .zero, size: geo.size)
-                        let picture = videoSize.width > 0 && videoSize.height > 0
+                        let picture = !fill && videoSize.width > 0 && videoSize.height > 0
                             ? AVMakeRect(aspectRatio: videoSize, insideRect: bounds) : bounds
                         Text(subtitle).font(.body.weight(.semibold))
                             .multilineTextAlignment(.center).foregroundStyle(.white)
@@ -73,14 +83,14 @@ struct PlayerScreen: View {
                                    alignment: .bottom)
                     }.allowsHitTesting(false)
                 }
-                if let marker = media.introMarker,
-                   currentTime * 1000 >= Double(marker.startTimeOffset),
-                   currentTime * 1000 < Double(marker.endTimeOffset) {
+                if media.episode, !skipped, let marker = media.introMarker,
+                   marker.isVisible(at: currentTime * 1000) {
                     VStack {
                         HStack {
                             Spacer()
                             Button("Skip intro") {
-                                player.seek(to: CMTime(value: marker.endTimeOffset, timescale: 1000))
+                                skipped = true
+                                player.seek(to: CMTime(value: marker.target(duration: media.duration), timescale: 1000))
                             }.buttonStyle(.borderedProminent)
                         }
                         Spacer()
@@ -103,6 +113,7 @@ struct PlayerScreen: View {
         .preferredColorScheme(.dark)
         .task(id: "\(request.id)-\(retry)") { await prepare() }
         .task(id: cueRevision) { await loadTrack() }
+        .task(id: markerRevision) { await pollMarker() }
         .task { await monitor() }
         .task(id: countdown) {
             guard let count = countdown else { return }
@@ -123,6 +134,35 @@ struct PlayerScreen: View {
                 cueRevision += 1
             }
         }
+        .sheet(isPresented: $copies) {
+            NavigationStack {
+                List {
+                    if let progress = store.downloads.jobs[media.id] {
+                        ProgressView(value: store.downloads.progressByID[media.id]) { Text(progress) }
+                        Button("Cancel download") { store.downloads.cancel(id: media.id) }
+                    } else if store.downloads.video(media) != nil {
+                        Button("Remove offline copy", role: .destructive) { removeLocal = true }
+                    } else if store.online, let api = store.client {
+                        Button("Save offline", systemImage: "arrow.down.circle") { store.downloads.save(media, using: api) }
+                            .disabled(store.downloads.preparing.contains(media.id))
+                    }
+                    if store.online { RemoteCopies(item: media).buttonStyle(.borderless) }
+                }
+                .navigationTitle("Copies").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { copies = false } }
+                .confirmationDialog("Remove this download and close playback?", isPresented: $removeLocal,
+                                    titleVisibility: .visible) {
+                    Button("Remove from this device", role: .destructive) {
+                        do {
+                            try store.downloads.remove(media)
+                            copies = false
+                            store.player = nil
+                            if !store.online || store.path.contains(.downloads) { store.path = [] }
+                        } catch { store.report(error) }
+                    }
+                }
+            }.presentationDetents([.medium, .large])
+        }
         .alert("Couldn't load this subtitle", isPresented: $trackError) {
             Button("Choose another") { selecting = true }
             Button("OK", role: .cancel) {}
@@ -137,7 +177,10 @@ struct PlayerScreen: View {
         HStack(spacing: 8) {
             Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 44) }
                 .accessibilityLabel("Close player")
-            Text(media.displayTitle).font(.subheadline.bold()).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(media.displayTitle).font(.subheadline.bold()).lineLimit(1)
+                if !source.isEmpty { Text(source).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 ForEach([0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
                     Button("\(rate.formatted())x") {
@@ -154,6 +197,21 @@ struct PlayerScreen: View {
                 Button(action: advance) { Image(systemName: "forward.end.fill").frame(width: 40, height: 44) }
                     .accessibilityLabel("Next title")
             }
+            Menu {
+                Button(fill ? "Fit" : "Fill", systemImage: "aspectratio") { fill.toggle() }
+                Button("Start over", systemImage: "arrow.counterclockwise") {
+                    countdown = nil
+                    currentTime = 0
+                    skipped = false
+                    ended = false
+                    record("restarted")
+                    player.seek(to: .zero)
+                    player.play()
+                }.disabled(preparing)
+                Toggle("Autoplay next episode", isOn: $autoplay)
+                Button("Copies", systemImage: "arrow.down.circle") { copies = true }
+            } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 44) }
+                .accessibilityLabel("Playback options")
         }.padding(.horizontal, 6)
     }
 
@@ -170,6 +228,8 @@ struct PlayerScreen: View {
         preparing = true
         player.replaceCurrentItem(with: nil)
         videoSize = .zero
+        skipped = false
+        source = ""
         failure = nil
         started = false
         ended = false
@@ -187,11 +247,14 @@ struct PlayerScreen: View {
                     let ids = Set(available.map(\.id))
                     title.subtitles = available + localItem.tracks.filter { !ids.contains($0.id) }
                 }
-            } else if let api = store.client, store.online {
-                title = try await api.metadata(title.id)
+            } else if store.path.contains(.downloads) || store.downloads.sizes[title.id] != nil {
+                throw ServerError.reply("The local video is missing or incomplete. Nothing was streamed.")
+            } else if store.online {
+                title = try await store.metadata(title.id)
             } else { throw ServerError.media }
             try Task.checkCancellation()
             media = store.adjusted(title)
+            markerRevision += 1
             if request.restart {
                 media.viewOffset = 0
                 UserDefaults.standard.removeObject(forKey: store.progressKey(media))
@@ -208,7 +271,7 @@ struct PlayerScreen: View {
                 try await start(local: nil, forceHLS: true)
             }
             preparing = false
-            if media.episode, next == nil, store.online, let api = store.client {
+            if media.episode, next == nil, store.online, !store.path.contains(.downloads), let api = store.client {
                 let info: Neighbors? = try? await api.get("/api/episode-neighbors", ["ratingKey": media.id])
                 if !Task.isCancelled { next = info?.next }
             }
@@ -223,11 +286,14 @@ struct PlayerScreen: View {
     private func start(local: URL?, forceHLS: Bool) async throws {
         let asset: AVURLAsset
         if let local {
+            source = "On device"
             asset = AVURLAsset(url: local)
         } else {
             guard let api = store.client else { throw ServerError.session }
             let identifier = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+            if let copy = store.downloads.serverCopies[media.id] { media.savedPlayback = copy }
             let url = try api.endpoint.stream(for: media, session: identifier, forceHLS: forceHLS)
+            source = url.path == "/api/stream-compatible" ? "Compatible" : media.savedPlayback?.ready == true ? "Server copy" : "Direct"
             if url.path == "/api/stream-compatible" { session = identifier }
             let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
             asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
@@ -248,6 +314,25 @@ struct PlayerScreen: View {
         try Task.checkCancellation()
         player.defaultRate = Float(speed)
         player.play()
+    }
+
+    private func pollMarker() async {
+        guard markerRevision > 0, media.episode, media.introMarker == nil, media.introAnalysis?.finished != true,
+              store.online, let api = store.client else { return }
+        let key = media.id
+        let query = ["ratingKey": key, "seasonKey": media.parentRatingKey ?? ""]
+        for attempt in 0..<60 {
+            do { try await Task.sleep(for: .milliseconds(attempt == 0 ? 1500 : 5000)) } catch { return }
+            guard store.online, key == media.id else { return }
+            guard let result: MarkerResponse = try? await api.get("/api/intro-marker", query) else { continue }
+            guard !Task.isCancelled, result.ratingKey == media.id else { return }
+            media.introMarker = result.introMarker
+            media.introAnalysis = result.introAnalysis
+            if result.introMarker != nil || result.introAnalysis?.finished == true {
+                store.downloads.update(media)
+                return
+            }
+        }
     }
 
     private func loadTrack() async {
@@ -310,6 +395,7 @@ struct PlayerScreen: View {
         let offset = watched || position < 10_000 ? 0 : position
         media.viewOffset = offset
         if watched { media.viewCount = 1 }
+        else if state == "restarted" { media.viewCount = 0 }
         UserDefaults.standard.set(offset, forKey: store.progressKey(media))
         guard store.online, let api = store.client else { return }
         let previous = lastReport

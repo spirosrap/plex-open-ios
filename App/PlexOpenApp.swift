@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct PlexOpenApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = Store()
     @AppStorage("appearance") private var theme = "Dark"
 
@@ -149,6 +150,7 @@ struct LoginView: View {
                         if !store.loginMessage.isEmpty {
                             Text(store.loginMessage).font(.footnote.weight(.medium))
                                 .foregroundStyle(.red).padding(.top, 10)
+                            if store.tailnet { TailscaleButton().font(.footnote).padding(.top, 8) }
                         }
                         Button(action: signIn) {
                             HStack {
@@ -228,6 +230,7 @@ struct SettingsView: View {
                 LabeledContent("Address", value: store.client?.endpoint.base.host ?? "")
                 LabeledContent("Plex Open Web", value: store.version)
                 LabeledContent("Plex Open for iOS", value: appVersion)
+                if store.tailnet { TailscaleButton() }
             }
             Button("Sign out", role: .destructive) { signingOut = true }
         }
@@ -239,3 +242,15 @@ struct SettingsView: View {
 }
 
 let languages = ["el", "en", "fr", "de", "es", "it", "pt", "nl", "pl", "tr", "ro", "ar", "ja", "ko", "zh"]
+
+struct TailscaleButton: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        Button("Open Tailscale", systemImage: "arrow.up.right.square") {
+            guard let url = URL(string: "tailscale://") else { return }
+            UIApplication.shared.open(url) { opened in
+                if !opened { store.error = "Open Tailscale from your Home Screen, then reconnect." }
+            }
+        }
+    }
+}

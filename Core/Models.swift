@@ -32,7 +32,7 @@ enum Ordering: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct Library: Decodable, Identifiable, Hashable {
+struct Library: Codable, Identifiable, Hashable {
     let key: String
     let title: String
     let type: String?
@@ -61,8 +61,8 @@ struct Selection: Hashable, Codable {
     }
 }
 
-struct Bootstrap: Decodable {
-    struct Server: Decodable { let friendlyName: String? }
+struct Bootstrap: Codable {
+    struct Server: Codable { let friendlyName: String? }
     let authenticated: Bool
     let server: Server?
     let version: String?
@@ -72,13 +72,13 @@ struct Bootstrap: Decodable {
     let browse: Browse?
 }
 
-struct Browse: Decodable {
+struct Browse: Codable {
     let library: String
     let genres: [Library]
     let page: Page
 }
 
-struct Page: Decodable {
+struct Page: Codable {
     let items: [Media]
     let totalSize: Int?
     let ratingKeys, queueRatingKeys: [String]?
@@ -98,12 +98,28 @@ struct SavedStream: Codable {
 }
 
 struct Caption: Identifiable, Codable, Hashable {
+    let partId, streamId, codec: String?
+    let hearingImpaired, embedded, external: Bool?
+    let languageCode: String?
     let subtitleUrl: String?
     let label, language, srclang, source: String?
     let selected, supported, forced: Bool?
     let `default`: Bool?
     var id: String { subtitleUrl ?? name }
     var name: String { label ?? language ?? "Subtitle" }
+    var details: String {
+        let kind: String
+        if embedded == true || source == "embedded" { kind = "Embedded" }
+        else if source?.lowercased().contains("opensubtitles") == true { kind = "Downloaded" }
+        else if external == true || source == "plex" || source == "local" { kind = "Sidecar" }
+        else { kind = "Plex" }
+        return [kind, codec?.uppercased(), forced == true ? "Forced" : nil,
+                hearingImpaired == true ? "SDH" : nil].compactMap { $0 }.joined(separator: " / ")
+    }
+
+    func hasLanguage(_ codes: [String]) -> Bool {
+        [srclang, languageCode].compactMap { $0?.lowercased() }.contains { codes.contains($0) }
+    }
 }
 
 struct SubtitleSearch: Decodable {
@@ -120,11 +136,36 @@ struct SubtitleSearch: Decodable {
 
 struct NewCaption: Decodable { let subtitle: Caption }
 struct Intro: Codable {
+    let type: String?
     let startTimeOffset, endTimeOffset: Int64
+
+    func isVisible(at ms: Double) -> Bool {
+        (type == nil || type == "intro") && startTimeOffset >= 0 &&
+        Double(endTimeOffset) - Double(startTimeOffset) > 3_000 &&
+        ms >= max(0, Double(startTimeOffset) - 2_000) && ms < Double(endTimeOffset) - 500
+    }
+
+    func target(duration: Int64?) -> Int64 {
+        let landing = min(Int64.max - 200, endTimeOffset) + 200
+        guard let duration, duration > 0 else { return landing }
+        return min(landing, max(0, duration - 250))
+    }
+}
+
+struct Analysis: Codable {
+    let state: String
+    var finished: Bool { ["ready", "failed", "disabled", "unavailable"].contains(state) }
+}
+
+struct MarkerResponse: Decodable {
+    let ratingKey: String
+    let introMarker: Intro?
+    let introAnalysis: Analysis?
 }
 
 struct Media: Identifiable, Codable, Hashable {
     struct Info: Codable {
+        let partId: String?
         let file, videoResolution, container, videoCodec, audioCodec: String?
     }
     struct Playback: Codable {
@@ -135,6 +176,9 @@ struct Media: Identifiable, Codable, Hashable {
     let title: String
     let summary, contentRating, grandparentTitle, durationText: String?
     let posterUrl, artUrl, streamUrl, partKey: String?
+    let downloadOriginalUrl, parentRatingKey, librarySectionID: String?
+    let smart: Bool?
+    let updatedAt: Int64?
     let year, leafCount, childCount, index, parentIndex: Int?
     var viewCount: Int?
     let duration: Int64?
@@ -143,12 +187,14 @@ struct Media: Identifiable, Codable, Hashable {
     let media: Info?
     let playback: Playback?
     var subtitles: [Caption]?
-    let introMarker: Intro?
+    var introMarker: Intro?
+    var introAnalysis: Analysis?
 
     var id: String { ratingKey }
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
     var playable: Bool { type == "movie" || type == "episode" }
+    var matchable: Bool { type == "movie" || type == "show" }
     var episode: Bool { type == "episode" }
     var watched: Bool { (viewCount ?? 0) > 0 }
     var code: String {
@@ -186,12 +232,15 @@ struct Media: Identifiable, Codable, Hashable {
     var tracks: [Caption] {
         var seen = Set<String>()
         return (subtitles ?? []).filter {
-            $0.supported != false && $0.subtitleUrl != nil && seen.insert($0.id).inserted
+            $0.supported != false && $0.subtitleUrl?.isEmpty == false && seen.insert($0.id).inserted
         }
     }
     var defaultTrack: Caption? {
-        tracks.first { $0.selected == true } ?? tracks.first { $0.default == true || $0.forced == true }
-            ?? tracks.first { $0.srclang == Locale.preferredLanguages.first?.prefix(2).description }
+        let choices = tracks
+        if let selected = choices.first(where: { $0.selected == true }) { return selected }
+        if let preferred = choices.first(where: { $0.default == true || $0.forced == true }) { return preferred }
+        return choices.first { $0.hasLanguage(["el", "ell", "gre"]) }
+            ?? choices.first { $0.hasLanguage(["en", "eng"]) } ?? choices.first
     }
     var subtitleQuery: String {
         guard let file = media?.file, !file.isEmpty else { return displayTitle }
@@ -200,5 +249,20 @@ struct Media: Identifiable, Codable, Hashable {
     var needsHLS: Bool {
         if playback?.compatibilityTranscodeRequired == true { return true }
         return !["mp4", "mov", "m4v"].contains(media?.container?.lowercased() ?? "")
+    }
+
+    func subtitleSelection(_ choice: String) -> [String: String]? {
+        let track = tracks.first { $0.id == choice }
+        guard let part = track?.partId ?? media?.partId,
+              let stream = choice == "off" ? "0" : track?.streamId,
+              [part, stream].allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } })
+        else { return nil }
+        return ["ratingKey": id, "partId": part, "streamId": stream]
+    }
+
+    func matches(_ text: String) -> Bool {
+        let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || [displayTitle, grandparentTitle, year.map(String.init)]
+            .compactMap { $0 }.joined(separator: " ").localizedStandardContains(term)
     }
 }
